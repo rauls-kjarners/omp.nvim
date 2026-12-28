@@ -11,15 +11,9 @@ function M.check()
     vim.health.error("Neovim >= 0.10 required, found " .. ver_str)
   end
 
-  if vim.uv then
-    vim.health.ok("vim.uv available")
-  else
-    vim.health.error("vim.uv not available (upgrade to Neovim >= 0.10)")
-  end
-
   local omp = require("omp")
   local sockets_dir = omp._sockets_dir
-  if type(sockets_dir) ~= "string" then
+  if type(omp._broadcast_state) ~= "function" then
     vim.health.error(
       "omp module is stale (missing internals). A plugin update happened but this Neovim "
         .. "process never re-required the new code (Lazy update alone does not reload "
@@ -30,20 +24,10 @@ function M.check()
   local stat = vim.uv.fs_stat(sockets_dir)
   if stat then
     if stat.type == "directory" then
-      local test_path = sockets_dir .. "/.health_check"
-      local ok = pcall(function()
-        local f = io.open(test_path, "w")
-        if f then
-          f:close()
-          os.remove(test_path)
-        else
-          error("not writable")
-        end
-      end)
-      if ok then
+      if vim.uv.fs_access(sockets_dir, "W") then
         vim.health.ok("Sockets directory writable: " .. sockets_dir)
       else
-        vim.health.warn("Sockets directory exists but may not be writable: " .. sockets_dir)
+        vim.health.warn("Sockets directory is not writable: " .. sockets_dir)
       end
     else
       vim.health.error("Sockets path exists but is not a directory: " .. sockets_dir)
@@ -52,9 +36,7 @@ function M.check()
     vim.health.info("Sockets directory not yet created (will be on next setup()): " .. sockets_dir)
   end
 
-  if type(omp._watcher_active) ~= "function" then
-    vim.health.warn("omp module predates watcher diagnostics; restart Neovim after updating")
-  elseif omp._watcher_active() then
+  if omp._watcher_active() then
     vim.health.ok("Socket directory watcher running")
   else
     vim.health.warn(
@@ -88,13 +70,9 @@ function M.check()
     vim.health.warn("Connected but socket file is gone (reaped or unlinked): " .. socket_path)
   end
 
-  if type(omp._broadcast_state) ~= "function" then
-    vim.health.warn("omp module predates broadcast diagnostics; restart Neovim after updating")
-  else
-    local current, broadcast = omp._broadcast_state()
-    vim.health.info("Current buffer: " .. (current ~= "" and current or "(none)"))
-    vim.health.info("Last broadcast: " .. (broadcast or "(never)"))
-  end
+  local current, broadcast = omp._broadcast_state()
+  vim.health.info("Current buffer: " .. (current ~= "" and current or "(none)"))
+  vim.health.info("Last broadcast: " .. (broadcast or "(never)"))
 end
 
 return M

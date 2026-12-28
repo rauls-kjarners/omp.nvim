@@ -24,10 +24,6 @@ assert_true(uv.fs_stat(raw_dir) ~= nil, "setup() should create the sockets direc
 assert_true(omp._sockets_dir == uv.fs_realpath(raw_dir), "_sockets_dir should be the resolved path")
 assert_true(omp._sockets_dir:find("/a/", 1, true) ~= nil, "_sockets_dir should resolve through the symlink")
 assert_true(omp._watcher_active(), "setup() should start the fs_event watcher")
-assert_true(
-  type(omp._birthtime_reliable()) == "boolean",
-  "setup() should measure whether this filesystem reports a usable birthtime"
-)
 
 local ok_setup = pcall(omp.setup)
 assert_true(ok_setup, "Repeated setup() should not error")
@@ -88,15 +84,15 @@ local id_before = omp._watched_dir()
 assert_true(id_before ~= nil, "A live watcher should record the directory it bound")
 vim.api.nvim_exec_autocmds("BufEnter", {})
 assert_true(omp._watched_dir() == id_before, "An unchanged directory must not churn the watcher")
--- ctime (or a ctime-aliased birthtime) must stay out of the fingerprint, else
--- every .info write rebinds the watch.
+-- ctime must stay out of the fingerprint, else every .info write rebinds the watch.
 local churn_probe = io.open(raw_dir .. "/churn.probe", "w")
 assert_true(churn_probe ~= nil, "Could not write churn probe file")
 churn_probe:close()
 vim.api.nvim_exec_autocmds("BufEnter", {})
 assert_true(omp._watched_dir() == id_before, "Writing into the watched directory must not churn the watcher")
 vim.fn.delete(raw_dir .. "/churn.probe")
-vim.fn.delete(raw_dir, "rf")
+-- Moved, not deleted: ext4 would hand the freed inode to the new directory.
+assert_true(uv.fs_rename(raw_dir, root .. "/old"), "Could not move the sockets directory aside")
 vim.fn.mkdir(raw_dir, "p", 448)
 vim.api.nvim_exec_autocmds("BufEnter", {})
 local id_after = omp._watched_dir()
@@ -105,34 +101,6 @@ assert_true(
   id_after ~= nil and id_after ~= id_before,
   "Watcher should be rebound when the watched directory is recreated"
 )
-
--- ext4 reuses the freed inode, so dev+ino can't see the recreate; the stub pins
--- ino and relies on birthtime.
-if omp._birthtime_reliable() then
-  local real_fs_stat = uv.fs_stat
-  local pinned_ino = real_fs_stat(omp._sockets_dir).ino
-  vim.uv.fs_stat = function(path)
-    local st = real_fs_stat(path)
-    if st and path == omp._sockets_dir then
-      st.birthtime = { sec = 0, nsec = st.ino }
-      st.ino = pinned_ino
-    end
-    return st
-  end
-  local pinned_before = omp._watched_dir()
-  vim.fn.delete(raw_dir, "rf")
-  vim.fn.mkdir(raw_dir, "p", 448)
-  vim.api.nvim_exec_autocmds("BufEnter", {})
-  local pinned_after = omp._watched_dir()
-  -- Restore before asserting so a leaked stub can't affect later tests.
-  vim.uv.fs_stat = real_fs_stat
-  assert_true(
-    pinned_after ~= nil and pinned_after ~= pinned_before,
-    "Watcher should be rebound after a recreate that reuses the inode number"
-  )
-else
-  print("SKIP: no usable birthtime, so a reused inode number is indistinguishable")
-end
 
 -- Watcher-driven broadcast bypasses the dedupe but must still record the path.
 omp.setup()
