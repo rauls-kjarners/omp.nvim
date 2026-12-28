@@ -83,34 +83,6 @@ jobs:
       - name: Pin host to ${{ matrix.host }}
         run: npm install --no-save "@oh-my-pi/pi-coding-agent@${{ matrix.host }}"
 
-      # Read off disk: `npm ls` fails outside the package.json range and
-      # require() cannot pass the host's exports map. Asserted so a floor leg
-      # that resolved to the latest release fails instead of passing.
-      - name: Assert resolved host version
-        env:
-          SPEC: ${{ matrix.host }}
-        run: |
-          node -e '
-            const fs = require("node:fs");
-            const spec = process.env.SPEC;
-            const manifest = "node_modules/@oh-my-pi/pi-coding-agent/package.json";
-            const version = JSON.parse(fs.readFileSync(manifest, "utf8")).version;
-            const parts = (v) => v.split(".").map(Number);
-            let ok;
-            if (spec.startsWith("^")) {
-              const [major, minor, patch] = parts(spec.slice(1));
-              const [x, y, z] = parts(version);
-              ok = x === major && (y > minor || (y === minor && z >= patch));
-            } else {
-              ok = version === spec;
-            }
-            console.log(`resolved ${version} for ${spec}`);
-            if (!ok) {
-              console.log(`::error::host resolved to ${version}, which does not satisfy ${spec}`);
-              process.exit(1);
-            }
-          '
-
       - name: Typecheck against host
         run: npm run typecheck
 

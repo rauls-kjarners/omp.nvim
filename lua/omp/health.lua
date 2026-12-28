@@ -13,7 +13,7 @@ function M.check()
 
   local omp = require("omp")
   local sockets_dir = omp._sockets_dir
-  if type(sockets_dir) ~= "string" then
+  if type(omp._broadcast_state) ~= "function" then
     vim.health.error(
       "omp module is stale (missing internals). A plugin update happened but this Neovim "
         .. "process never re-required the new code (Lazy update alone does not reload "
@@ -36,9 +36,7 @@ function M.check()
     vim.health.info("Sockets directory not yet created (will be on next setup()): " .. sockets_dir)
   end
 
-  if type(omp._watcher_active) ~= "function" then
-    vim.health.warn("omp module predates watcher diagnostics; restart Neovim after updating")
-  elseif omp._watcher_active() then
+  if omp._watcher_active() then
     vim.health.ok("Socket directory watcher running")
   else
     vim.health.warn(
@@ -72,13 +70,9 @@ function M.check()
     vim.health.warn("Connected but socket file is gone (reaped or unlinked): " .. socket_path)
   end
 
-  if type(omp._broadcast_state) ~= "function" then
-    vim.health.warn("omp module predates broadcast diagnostics; restart Neovim after updating")
-  else
-    local current, broadcast = omp._broadcast_state()
-    vim.health.info("Current buffer: " .. (current ~= "" and current or "(none)"))
-    vim.health.info("Last broadcast: " .. (broadcast or "(never)"))
-  end
+  local current, broadcast = omp._broadcast_state()
+  vim.health.info("Current buffer: " .. (current ~= "" and current or "(none)"))
+  vim.health.info("Last broadcast: " .. (broadcast or "(never)"))
 end
 
 return M
