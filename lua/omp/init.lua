@@ -19,7 +19,6 @@ end
 -- path -> true (connecting placeholder) or uv_pipe handle (connected).
 local active_sockets = {}
 local raw_sockets_dir = (os.getenv("XDG_RUNTIME_DIR") or uv.os_tmpdir()) .. "/omp-nvim-sockets"
--- Realpath set in setup(): macOS FSEvents fires on /private/var, not the /var symlink.
 local sockets_dir = raw_sockets_dir
 
 local active_relative_path = ""
@@ -39,6 +38,15 @@ local function drop_socket(socket_path, pipe)
     active_sockets[socket_path] = nil
     scanned_mtimes[socket_path .. ".info"] = nil
   end
+end
+
+local function send_active_file(socket_path, pipe, path)
+  local msg = vim.json.encode({ type = "active_file", path = path }) .. "\n"
+  pipe:write(msg, function(err)
+    if err then
+      drop_socket(socket_path, pipe)
+    end
+  end)
 end
 
 local function connect_socket(socket_path, info_path)
@@ -66,12 +74,7 @@ local function connect_socket(socket_path, info_path)
       end
     end)
     if active_relative_path ~= "" then
-      local msg = vim.json.encode({ type = "active_file", path = active_relative_path }) .. "\n"
-      pipe:write(msg, function(we)
-        if we then
-          drop_socket(socket_path, pipe)
-        end
-      end)
+      send_active_file(socket_path, pipe, active_relative_path)
     end
   end)
 end
@@ -116,56 +119,15 @@ local function resolve_sockets_dir()
   M._sockets_dir = sockets_dir
 end
 
--- Whether fs_stat birthtime is real. Without statx, libuv aliases it to ctime,
--- which moves on every entry change in the dir. nil until measured.
-local birthtime_reliable = nil
-
--- Real only if birthtime held while ctime advanced across a probe create/remove.
--- tmpfs reports 0: harmless, it never reuses inode numbers.
-local function probe_birthtime(dir)
-  local before = uv.fs_stat(dir)
-  if not before then
-    return -- gone; ensure_sockets_dir() retries after the next mkdir
-  end
-  -- No .info suffix, so scans ignore it; costs at most one extra macOS rescan.
-  local probe = dir .. "/.omp-birthtime-probe"
-  local fd = uv.fs_open(probe, "w", 384) -- 0o600
-  if not fd then
-    return -- not writable; stay unmeasured rather than guess
-  end
-  uv.fs_close(fd)
-  uv.fs_unlink(probe)
-  local after = uv.fs_stat(dir)
-  if not after then
-    return
-  end
-  local was, now, ctime = before.birthtime or {}, after.birthtime or {}, after.ctime or {}
-  birthtime_reliable = was.sec == now.sec
-    and was.nsec == now.nsec
-    and not (now.sec == ctime.sec and now.nsec == ctime.nsec)
-end
-
 -- mkdir -p: macOS may reap the parent too. Sync so realpath sees the dir.
 local function ensure_sockets_dir()
   pcall(vim.fn.mkdir, raw_sockets_dir, "p", 448) -- 0o700 matches the TS side
   resolve_sockets_dir()
-  -- A failed probe stays unmeasured and is retried here.
-  if birthtime_reliable == nil then
-    probe_birthtime(sockets_dir)
-  end
 end
 
--- dev+ino misses a same-path recreate on ext4 (inode reused at once); birthtime
--- covers it where reliable.
+-- Misses a same-path recreate that reuses the inode (ext4); scans still find new sockets.
 local function dir_fingerprint(st)
-  if not st then
-    return nil
-  end
-  if not birthtime_reliable then
-    return ("%d:%d"):format(st.dev, st.ino)
-  end
-  local birth = st.birthtime or {}
-  return ("%d:%d:%d.%d"):format(st.dev, st.ino, birth.sec or 0, birth.nsec or 0)
+  return st and ("%d:%d"):format(st.dev, st.ino)
 end
 
 local watched_dir = nil
@@ -209,15 +171,9 @@ local function sync_sockets()
 end
 
 local function broadcast_active_file(path)
-  local msg = vim.json.encode({ type = "active_file", path = path }) .. "\n"
-
   for socket_path, pipe in pairs(active_sockets) do
-    if pipe ~= true then -- true = still connecting
-      pipe:write(msg, function(err)
-        if err then
-          drop_socket(socket_path, pipe)
-        end
-      end)
+    if pipe ~= true then
+      send_active_file(socket_path, pipe, path)
     end
   end
 end
@@ -285,7 +241,6 @@ local function on_fs_event(err, filename, _)
     if filename and filename:match("%.info$") then
       check_and_add_socket(sockets_dir .. "/" .. filename)
     else
-      -- macOS FSEvents: filename is nil or the directory itself — full rescan
       sync_sockets()
     end
     update_active_path()
@@ -330,7 +285,7 @@ ensure_watcher = function(rebind)
   end
 end
 
--- Test/health seams. Watcher and dir use getters: reassigned at runtime.
+-- Test/health seams. The watcher uses getters: reassigned at runtime.
 M._active_sockets = active_sockets
 M._check_and_add_socket = check_and_add_socket
 M._drop_socket = drop_socket
@@ -343,11 +298,6 @@ end
 -- Lets tests see rebinds, which are invisible on the handle.
 function M._watched_dir()
   return watched_dir
-end
-
--- nil while unmeasured.
-function M._birthtime_reliable()
-  return birthtime_reliable
 end
 
 function M._broadcast_state()

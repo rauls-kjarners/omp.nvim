@@ -11,12 +11,6 @@ function M.check()
     vim.health.error("Neovim >= 0.10 required, found " .. ver_str)
   end
 
-  if vim.uv then
-    vim.health.ok("vim.uv available")
-  else
-    vim.health.error("vim.uv not available (upgrade to Neovim >= 0.10)")
-  end
-
   local omp = require("omp")
   local sockets_dir = omp._sockets_dir
   if type(sockets_dir) ~= "string" then
@@ -30,17 +24,7 @@ function M.check()
   local stat = vim.uv.fs_stat(sockets_dir)
   if stat then
     if stat.type == "directory" then
-      local test_path = sockets_dir .. "/.health_check"
-      local ok = pcall(function()
-        local f = io.open(test_path, "w")
-        if f then
-          f:close()
-          os.remove(test_path)
-        else
-          error("not writable")
-        end
-      end)
-      if ok then
+      if vim.uv.fs_access(sockets_dir, "W") then
         vim.health.ok("Sockets directory writable: " .. sockets_dir)
       else
         vim.health.warn("Sockets directory exists but may not be writable: " .. sockets_dir)
