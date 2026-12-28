@@ -8,6 +8,11 @@
 		{
 			"matchUpdateTypes": ["major"],
 			"automerge": false
+		},
+		{
+			"description": "publish.yml runs actions with npm publish rights",
+			"matchManagers": ["github-actions"],
+			"automerge": false
 		}
 	]
 }
